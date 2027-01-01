@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  NIMONY_COMMIT: "a02d1c5c4"
+  NIMONY_URL: "https://github.com/nim-lang/nimony-website/releases/download/nightly-6.0.0-a02d1c5c4/nimony-6.0.0-a02d1c5c4-linux_amd64.tar.xz"
+  NIMONY_SHA256: "54180bbbdec7d29586d9d17183ab3110bb0edf5b57b804f70f4923679da0e33a"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: "2.2.x"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache Nimony
+        id: nimony
+        uses: actions/cache@v5
+        with:
+          path: ~/nimony
+          key: nimony-${{ runner.os }}-${{ runner.arch }}-6.0.0-a02d1c5c4
+
+      - name: Install Nimony (pinned release, source build as fallback)
+        if: steps.nimony.outputs.cache-hit != 'true'
+        run: |
+          if curl -fsSL --retry 3 -o /tmp/nimony.tar.xz "$NIMONY_URL"; then
+            echo "$NIMONY_SHA256  /tmp/nimony.tar.xz" | sha256sum -c -
+            tar -xf /tmp/nimony.tar.xz -C "$HOME"
+          else
+            git clone https://github.com/nim-lang/nimony "$HOME/nimony"
+            cd "$HOME/nimony"
+            git checkout "$NIMONY_COMMIT"
+            nim c -r src/hastur/hastur build all
+          fi
+
+      - name: Add Nimony to PATH
+        run: |
+          echo "$HOME/nimony/bin" >> "$GITHUB_PATH"
+          "$HOME/nimony/bin/nimony" --version
+
+      - name: Install dependencies
+        run: nimble install -y --depsOnly
+
+      - name: Type-check
+        run: nimble typecheck
+
+      - name: Test
+        run: nimble test
+
+      - name: README examples
+        run: nimble doctest
+
+      - name: Build docs
+        run: nimble docs
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: docs
+          path: docs/
+          if-no-files-found: error
